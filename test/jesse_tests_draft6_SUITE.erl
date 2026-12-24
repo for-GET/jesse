@@ -132,6 +132,9 @@ maxProperties(Config) ->
 minimum(Config) ->
   do_test("minimum", Config).
 
+metaschema(Config) ->
+  jesse_tests_util:test_metaschema(Config).
+
 minItems(Config) ->
   do_test("minItems", Config).
 

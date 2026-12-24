@@ -26,6 +26,7 @@
 %% API
 -export([ get_tests/3
         , do_test/2
+        , test_metaschema/1
         ]).
 
 -include_lib("common_test/include/ct.hrl").
@@ -84,22 +85,38 @@ do_test(Key, Config) ->
           true ->
             ct:pal("In skip-list");
           false ->
-            test_schema(DefaultSchema, Options, Schema, SchemaTests)
+            test_schema(DefaultSchema, Options, Schema, SchemaTests,
+                        ?config(data_dir, Config))
         end
     end
    , Tests
    ).
 
+test_metaschema(Config) ->
+  {_, DefaultSchema} = ?config("ref", Config),
+  DataDir = ?config(data_dir, Config),
+  Loader = fun(URI) -> load_schema(URI, DefaultSchema, DataDir) end,
+  Opts = [{default_schema_ver, DefaultSchema}, {schema_loader_fun, Loader}],
+  Schema = [{<<"$ref">>, DefaultSchema}],
+  Valid = [{<<"minLength">>, 1}],
+  Invalid = [{<<"minLength">>, -1}],
+  ?assertEqual({ok, Valid}, jesse:validate_with_schema(Schema, Valid, Opts)),
+  ?assertMatch({error, [{data_invalid, _, _, _, _} | _]},
+               jesse:validate_with_schema(Schema, Invalid, Opts)).
+
 %%% Internal functions
 
-test_schema(DefaultSchema, Opts0, Schema, SchemaTests) ->
+test_schema(DefaultSchema, Opts0, Schema, SchemaTests, DataDir) ->
   Opts1 = make_options(Opts0),
   lists:foreach( fun(Test) ->
                      Description = get_path(?DESCRIPTION, Test),
                      Instance = get_path(?DATA, Test),
                      ct:pal("* Test case: ~s~n", [Description]),
                      Opts = [ {default_schema_ver, DefaultSchema}
-                            , {schema_loader_fun, fun load_schema/1}
+                            , {schema_loader_fun,
+                               fun(URI) ->
+                                   load_schema(URI, DefaultSchema, DataDir)
+                               end}
                             ] ++ Opts1,
                      try jesse:validate_with_schema(Schema, Instance, Opts) of
                          Result ->
@@ -149,7 +166,16 @@ testfile_to_key(TestFile) ->
 get_path(Key, Schema) ->
   jesse_json_path:path(Key, Schema).
 
-load_schema(URI) ->
+load_schema(URI, DefaultSchema, DataDir) ->
+  case list_to_binary(URI ++ "#") =:= DefaultSchema of
+    true ->
+      {ok, Body} = file:read_file(filename:join(DataDir, "metaschema.json")),
+      jsx:decode(Body, [{return_maps, false}]);
+    false ->
+      load_remote_schema(URI)
+  end.
+
+load_remote_schema(URI) ->
   %% reuse jesse's policy: verify TLS certs when a CA store is available
   %% (OTP 27+), configurable via the jesse ssl_opts application env var;
   %% see jesse_database:get_ssl_opts/0
